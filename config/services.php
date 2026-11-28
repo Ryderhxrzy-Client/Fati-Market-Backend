@@ -68,6 +68,10 @@ return [
         'secret' => env('CLOUDINARY_SECRET'),
     ],
 
+    'frontend' => [
+        'url' => env('FRONTEND_URL', 'https://fati-market-website-production-lzkaic.laravel.cloud'),
+    ],
+
     'paymongo' => [
         'mode' => env('PAYMENT_MODE', 'test'),
         'secret_key_test' => env('PAYMONGO_SECRET_KEY_TEST'),

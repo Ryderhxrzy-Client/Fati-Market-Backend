@@ -331,6 +331,69 @@ class PayMongoIntegrationTest extends MarketplaceTestCase
                 'status' => 'created',
                 'webhook_id' => 'hook_new_123',
                 'secret_key' => 'whsk_test_new_secret_key',
+                'events' => [
+                    'checkout_session.payment.paid',
+                    'payment.refunded',
+                    'payment.refund.updated',
+                ],
+            ]);
+
+        Http::assertSent(function ($request) {
+            return $request->method() === 'POST'
+                && $request->url() === 'https://api.paymongo.com/v1/webhooks'
+                && $request['data']['attributes']['events'] === [
+                    'checkout_session.payment.paid',
+                    'payment.refunded',
+                    'payment.refund.updated',
+                ];
+        });
+    }
+
+    public function test_webhook_setup_updates_existing_webhook_to_enable_refund_events()
+    {
+        $admin = $this->admin();
+
+        Http::fake([
+            'https://api.paymongo.com/v1/webhooks' => Http::response([
+                'data' => [
+                    [
+                        'id' => 'hook_existing_123',
+                        'attributes' => [
+                            'url' => 'https://example.com/api/paymongo/webhook',
+                            'events' => ['checkout_session.payment.paid'],
+                            'status' => 'enabled',
+                        ],
+                    ],
+                ],
+            ], 200),
+            'https://api.paymongo.com/v1/webhooks/hook_existing_123' => Http::response([
+                'data' => [
+                    'id' => 'hook_existing_123',
+                    'attributes' => [
+                        'url' => 'https://example.com/api/paymongo/webhook',
+                        'events' => [
+                            'checkout_session.payment.paid',
+                            'payment.refunded',
+                            'payment.refund.updated',
+                        ],
+                        'status' => 'enabled',
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/paymongo/webhook/setup');
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'status' => 'updated',
+                'webhook_id' => 'hook_existing_123',
+                'events' => [
+                    'checkout_session.payment.paid',
+                    'payment.refunded',
+                    'payment.refund.updated',
+                ],
             ]);
     }
 }

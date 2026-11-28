@@ -35,12 +35,17 @@ class PayMongoSetupWebhookCommand extends Command
 
             $result = $payMongoService->setupWebhook();
 
-            if ($result['status'] === 'exists') {
-                $this->info('✓ Webhook registration check completed.');
+            if (in_array($result['status'], ['exists', 'updated'], true)) {
+                $this->info($result['status'] === 'updated'
+                    ? '✓ Existing webhook updated with required events.'
+                    : '✓ Webhook registration check completed.');
                 $this->line("Status: {$result['message']}");
                 $this->line("Webhook ID: {$result['webhook_id']}");
                 $this->line("Webhook URL: {$result['url']}");
-                
+                if (!empty($result['events'])) {
+                    $this->line('Events: ' . implode(', ', $result['events']));
+                }
+
                 $currentSecret = $payMongoService->getWebhookSecret();
                 if (empty($currentSecret)) {
                     $this->warn('! WARNING: Webhook exists on PayMongo, but PAYMONGO_WEBHOOK_SECRET_KEY_TEST is not set in your .env file.');
@@ -54,6 +59,9 @@ class PayMongoSetupWebhookCommand extends Command
             $this->info('✓ Webhook created successfully!');
             $this->line("Webhook ID: {$result['webhook_id']}");
             $this->line("Webhook URL: {$result['url']}");
+            if (!empty($result['events'])) {
+                $this->line('Events: ' . implode(', ', $result['events']));
+            }
 
             $secretKey = $result['secret_key'];
             if (!empty($secretKey)) {

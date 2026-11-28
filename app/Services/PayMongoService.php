@@ -111,17 +111,21 @@ class PayMongoService
             'show_line_items' => true,
         ];
 
-        $defaultSuccessUrl = "https://ofelia.alertaraqc.com/payment/success?transaction_id={$transaction->transaction_id}";
-        $defaultCancelUrl = "https://ofelia.alertaraqc.com/payment/cancel?transaction_id={$transaction->transaction_id}";
+        $frontendUrl = rtrim((string) config('services.frontend.url', 'https://fati-market-website-production-lzkaic.laravel.cloud'), '/');
+        $frontendHost = parse_url($frontendUrl, PHP_URL_HOST) ?: 'fati-market-website-production-lzkaic.laravel.cloud';
+        $legacyHosts = ['fati.alertaraqc.com', 'ofelia.alertaraqc.com'];
+
+        $defaultSuccessUrl = "{$frontendUrl}/payment/success?transaction_id={$transaction->transaction_id}";
+        $defaultCancelUrl = "{$frontendUrl}/payment/cancel?transaction_id={$transaction->transaction_id}";
 
         if (!empty($successUrl)) {
-            $attributes['success_url'] = str_replace('fati.alertaraqc.com', 'ofelia.alertaraqc.com', $successUrl);
+            $attributes['success_url'] = str_replace($legacyHosts, $frontendHost, $successUrl);
         } else {
             $attributes['success_url'] = $defaultSuccessUrl;
         }
 
         if (!empty($cancelUrl)) {
-            $attributes['cancel_url'] = str_replace('fati.alertaraqc.com', 'ofelia.alertaraqc.com', $cancelUrl);
+            $attributes['cancel_url'] = str_replace($legacyHosts, $frontendHost, $cancelUrl);
         } else {
             $attributes['cancel_url'] = $defaultCancelUrl;
         }
@@ -215,15 +219,24 @@ class PayMongoService
     }
 
     /**
+     * Required PayMongo webhook events (checkout payment + refund lifecycle).
+     */
+    public const WEBHOOK_EVENTS = [
+        'checkout_session.payment.paid',
+        'payment.refunded',
+        'payment.refund.updated',
+    ];
+
+    /**
      * Create a new webhook on PayMongo.
      *
      * @param string $webhookUrl
      * @param array $events
-     * @return array{id: string, secret_key: string|null, url: string, raw: array}
+     * @return array{id: string, secret_key: string|null, url: string, events: array, raw: array}
      */
     public function createWebhook(
         string $webhookUrl,
-        array $events = ['checkout_session.payment.paid', 'payment.refunded', 'payment.refund.updated']
+        array $events = self::WEBHOOK_EVENTS
     ): array {
         $secretKey = $this->getSecretKey();
 
@@ -231,7 +244,7 @@ class PayMongoService
             'data' => [
                 'attributes' => [
                     'url' => $webhookUrl,
-                    'events' => $events,
+                    'events' => array_values(array_unique($events)),
                 ],
             ],
         ];
@@ -253,13 +266,90 @@ class PayMongoService
         $id = $data['id'] ?? null;
         $secret = $data['attributes']['secret_key'] ?? null;
         $url = $data['attributes']['url'] ?? $webhookUrl;
+        $registeredEvents = $data['attributes']['events'] ?? array_values(array_unique($events));
 
         return [
             'id' => $id,
             'secret_key' => $secret,
             'url' => $url,
+            'events' => $registeredEvents,
             'raw' => $data,
         ];
+    }
+
+    /**
+     * Update an existing webhook on PayMongo (URL and/or subscribed events).
+     *
+     * @param string $webhookId
+     * @param string $webhookUrl
+     * @param array $events
+     * @return array{id: string, url: string, events: array, raw: array}
+     */
+    public function updateWebhook(
+        string $webhookId,
+        string $webhookUrl,
+        array $events = self::WEBHOOK_EVENTS
+    ): array {
+        $secretKey = $this->getSecretKey();
+
+        $payload = [
+            'data' => [
+                'attributes' => [
+                    'url' => $webhookUrl,
+                    'events' => array_values(array_unique($events)),
+                ],
+            ],
+        ];
+
+        $response = Http::withBasicAuth($secretKey, '')
+            ->acceptJson()
+            ->put(self::BASE_URL . "/webhooks/{$webhookId}", $payload);
+
+        if ($response->failed()) {
+            Log::error('PayMongo update webhook failed', [
+                'webhook_id' => $webhookId,
+                'status' => $response->status(),
+                'error_detail' => $response->json('errors.0.detail') ?? $response->body(),
+            ]);
+            $errorMsg = $response->json('errors.0.detail') ?? 'Failed to update webhook.';
+            throw new RuntimeException("PayMongo API error: {$errorMsg}");
+        }
+
+        $data = $response->json('data');
+
+        return [
+            'id' => $data['id'] ?? $webhookId,
+            'url' => $data['attributes']['url'] ?? $webhookUrl,
+            'events' => $data['attributes']['events'] ?? array_values(array_unique($events)),
+            'raw' => $data,
+        ];
+    }
+
+    /**
+     * Re-enable a disabled webhook on PayMongo.
+     *
+     * @param string $webhookId
+     * @return array
+     */
+    public function enableWebhook(string $webhookId): array
+    {
+        $secretKey = $this->getSecretKey();
+
+        $response = Http::withBasicAuth($secretKey, '')
+            ->acceptJson()
+            ->post(self::BASE_URL . "/webhooks/{$webhookId}/enable");
+
+        if ($response->failed()) {
+            Log::error('PayMongo enable webhook failed', [
+                'webhook_id' => $webhookId,
+                'status' => $response->status(),
+                'error_detail' => $response->json('errors.0.detail') ?? $response->body(),
+            ]);
+            $errorMsg = $response->json('errors.0.detail') ?? 'Failed to enable webhook.';
+            throw new RuntimeException("PayMongo API error: {$errorMsg}");
+        }
+
+        return $response->json('data') ?? [];
     }
 
     /**
@@ -335,9 +425,9 @@ class PayMongoService
     }
 
     /**
-     * Protected setup mechanism: checks existing webhooks, reuses if matching, or creates a new one.
+     * Protected setup mechanism: checks existing webhooks, reuses/updates if matching, or creates a new one.
      *
-     * @return array{status: string, message: string, secret_key: string|null, webhook_id: string|null, url: string}
+     * @return array{status: string, message: string, secret_key: string|null, webhook_id: string|null, url: string, events: array}
      */
     public function setupWebhook(): array
     {
@@ -353,20 +443,40 @@ class PayMongoService
             $whAttributes = $wh['attributes'] ?? [];
             $whUrl = $whAttributes['url'] ?? '';
             $whEvents = $whAttributes['events'] ?? [];
+            $whStatus = strtolower((string) ($whAttributes['status'] ?? 'enabled'));
+            $whId = $wh['id'] ?? null;
 
-            // Match URL (normalizing trailing slash) and verify required event subscription
-            if (rtrim($whUrl, '/') === rtrim($targetUrl, '/') && in_array('checkout_session.payment.paid', $whEvents, true)) {
+            // Match URL (normalizing trailing slash)
+            if (rtrim($whUrl, '/') === rtrim($targetUrl, '/') && !empty($whId)) {
+                $missingEvents = array_values(array_diff(self::WEBHOOK_EVENTS, $whEvents));
+                $wasUpdated = false;
+
+                if (!empty($missingEvents)) {
+                    $mergedEvents = array_values(array_unique(array_merge($whEvents, self::WEBHOOK_EVENTS)));
+                    $updated = $this->updateWebhook($whId, $whUrl, $mergedEvents);
+                    $whEvents = $updated['events'];
+                    $wasUpdated = true;
+                }
+
+                if ($whStatus === 'disabled') {
+                    $this->enableWebhook($whId);
+                    $wasUpdated = true;
+                }
+
                 return [
-                    'status' => 'exists',
-                    'message' => 'Matching PayMongo webhook already exists.',
-                    'webhook_id' => $wh['id'] ?? null,
+                    'status' => $wasUpdated ? 'updated' : 'exists',
+                    'message' => $wasUpdated
+                        ? 'Existing PayMongo webhook updated to enable all required payment and refund events.'
+                        : 'Matching PayMongo webhook already exists with all required events.',
+                    'webhook_id' => $whId,
                     'secret_key' => null,
                     'url' => $whUrl,
+                    'events' => $whEvents,
                 ];
             }
         }
 
-        $newWebhook = $this->createWebhook($targetUrl, ['checkout_session.payment.paid']);
+        $newWebhook = $this->createWebhook($targetUrl, self::WEBHOOK_EVENTS);
 
         return [
             'status' => 'created',
@@ -374,6 +484,7 @@ class PayMongoService
             'webhook_id' => $newWebhook['id'],
             'secret_key' => $newWebhook['secret_key'],
             'url' => $newWebhook['url'],
+            'events' => $newWebhook['events'],
         ];
     }
 

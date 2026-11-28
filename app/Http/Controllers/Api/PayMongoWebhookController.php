@@ -268,6 +268,7 @@ class PayMongoWebhookController extends Controller
                 'status' => $result['status'],
                 'webhook_id' => $result['webhook_id'],
                 'url' => $result['url'],
+                'events' => $result['events'] ?? [],
             ];
 
             if (!empty($result['secret_key'])) {
