@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Http\Controllers\Api\ReviewController;
 use App\Models\Transaction;
 use App\Support\LoyaltyRules;
 use App\Support\Money;
@@ -193,6 +194,13 @@ class TransactionPresenter
             'refund_reference' => $transaction->refund_reference,
             'refunded_at' => $transaction->refunded_at ? \Illuminate\Support\Carbon::parse($transaction->refunded_at)->format('M j, Y g:i A') : null,
             'can_refund' => $transaction->status === Transaction::STATUS_CANCELLED && $transaction->hasPaid() && $transaction->refund_status !== Transaction::REFUND_COMPLETED,
+
+            // Buyer review (one per completed transaction)
+            'review' => ($transaction->relationLoaded('review') && $transaction->review)
+                ? ReviewController::present($transaction->review)
+                : null,
+            'can_review' => $transaction->status === Transaction::STATUS_COMPLETED
+                && !($transaction->relationLoaded('review') && $transaction->review !== null),
         ];
     }
 

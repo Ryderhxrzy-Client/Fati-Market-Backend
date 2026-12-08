@@ -322,4 +322,9 @@ class Transaction extends Model
     {
         return $this->hasMany(Point::class, 'transaction_id', 'transaction_id');
     }
+
+    public function review()
+    {
+        return $this->hasOne(Review::class, 'transaction_id', 'transaction_id');
+    }
 }

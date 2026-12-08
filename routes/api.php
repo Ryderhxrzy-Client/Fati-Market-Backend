@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\FavoritesController;
 use App\Http\Controllers\Api\FcmDeviceTokenController;
 use App\Http\Controllers\Api\ItemsController;
 use App\Http\Controllers\Api\MessagesController;
+use App\Http\Controllers\Api\ReviewController;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\StudentManagementController;
 use App\Http\Controllers\Api\TransactionController;
@@ -47,6 +48,9 @@ Route::get('/categories/{category_id}', [CategoriesController::class, 'getCatego
 
 // When the store is open. The meet-up picker is drawn from it.
 Route::get('/store/hours', [StoreController::class, 'hours']);
+
+// Verified buyer reviews for completed transactions (public so prospective buyers can read them).
+Route::get('/reviews', [ReviewController::class, 'index']);
 
 // Public items routes (can view items without auth, but supports optional Sanctum auth)
 Route::get('/items', [ItemsController::class, 'getAllItems']);
@@ -141,6 +145,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/', [TransactionController::class, 'createTransaction']);
         Route::get('/', [TransactionController::class, 'getUserTransactions']);
         Route::get('/{transaction_id}/receipt', [TransactionController::class, 'getReceipt']);
+        Route::post('/{transaction_id}/review', [ReviewController::class, 'store']);
         Route::put('/{transaction_id}/pickup-schedule', [TransactionController::class, 'setPickupSchedule']);
     });
 

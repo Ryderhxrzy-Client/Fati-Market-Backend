@@ -47,7 +47,7 @@ class TransactionController extends Controller
         try {
             $user = $request->user();
 
-            $transactions = Transaction::with(['item.photos', 'buyer', 'seller'])
+            $transactions = Transaction::with(['item.photos', 'item.seller.studentInfo', 'buyer.studentInfo', 'seller.studentInfo', 'review.reviewer.studentInfo', 'review.item.photos'])
                 ->buyerOrders()
                 ->where(function ($query) use ($user) {
                     $query->where('buyer_id', $user->user_id)
@@ -82,7 +82,7 @@ class TransactionController extends Controller
     {
         $user = $request->user();
 
-        $transaction = Transaction::with(['item.photos', 'buyer.studentInfo', 'seller'])
+        $transaction = Transaction::with(['item.photos', 'item.seller.studentInfo', 'buyer.studentInfo', 'seller.studentInfo'])
             ->buyerOrders()
             ->where('transaction_id', $transactionId)
             ->first();
@@ -132,6 +132,20 @@ class TransactionController extends Controller
                     ) ?: $transaction->buyer?->email,
                     'email' => $transaction->buyer?->email,
                 ],
+
+                'seller' => (function () use ($transaction) {
+                    $sellerUser = $transaction->item?->seller ?? $transaction->seller;
+                    $sellerName = trim(
+                        ($sellerUser?->studentInfo?->first_name ?? '') . ' ' .
+                        ($sellerUser?->studentInfo?->last_name ?? '')
+                    ) ?: $sellerUser?->email;
+
+                    return [
+                        'user_id' => $sellerUser?->user_id,
+                        'name' => $sellerName ?: config('services.gcash.account_name', 'Ofelia Store'),
+                        'email' => $sellerUser?->email,
+                    ];
+                })(),
 
                 'item' => [
                     'item_id' => $transaction->item_id,
@@ -242,7 +256,7 @@ class TransactionController extends Controller
             // Check and mark overdue reservations
             $this->checkout->markOverdueCheckouts();
 
-            $query = Transaction::with(['item.photos', 'buyer.studentInfo', 'seller'])->buyerOrders();
+            $query = Transaction::with(['item.photos', 'item.seller.studentInfo', 'buyer.studentInfo', 'seller.studentInfo', 'review.reviewer.studentInfo', 'review.item.photos'])->buyerOrders();
 
             if ($request->filled('status')) {
                 if ($request->query('status') === 'refunds') {
@@ -299,7 +313,7 @@ class TransactionController extends Controller
     {
         $this->checkout->markOverdueCheckouts();
 
-        $transaction = Transaction::with(['item.photos', 'buyer.studentInfo', 'seller'])
+        $transaction = Transaction::with(['item.photos', 'item.seller.studentInfo', 'buyer.studentInfo', 'seller.studentInfo', 'review.reviewer.studentInfo', 'review.item.photos'])
             ->where('transaction_id', $transactionId)
             ->first();
 
