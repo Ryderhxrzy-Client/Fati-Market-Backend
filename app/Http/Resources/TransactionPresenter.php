@@ -40,6 +40,7 @@ class TransactionPresenter
             'consigned_by' => $transaction->is_seller_payout
                 ? null
                 : ($transaction->relationLoaded('seller') ? $transaction->seller?->email : null),
+            'original_seller' => self::originalSellerProfile($transaction),
             'payment_proof' => $transaction->payment_proof,
             'payment_reference' => $transaction->payment_reference,
             'payment_proof_submitted_at' => $transaction->payment_proof_submitted_at,
@@ -94,6 +95,33 @@ class TransactionPresenter
             'profile_picture' => $info?->profile_picture,
             'wallet_points' => $buyer?->wallet_points,
             'is_active' => $buyer?->is_active,
+        ];
+    }
+
+    /**
+     * The student who originally sold/submitted this item to Ofelia's Store.
+     */
+    private static function originalSellerProfile(Transaction $transaction): ?array
+    {
+        $item = $transaction->relationLoaded('item') ? $transaction->item : null;
+        $seller = ($item && $item->relationLoaded('seller') && $item->seller)
+            ? $item->seller
+            : ($transaction->relationLoaded('seller') ? $transaction->seller : null);
+
+        if (!$seller) {
+            return null;
+        }
+
+        $info = $seller->relationLoaded('studentInfo') ? $seller->studentInfo : $seller->studentInfo;
+        $name = trim(($info?->first_name ?? '') . ' ' . ($info?->last_name ?? ''));
+
+        return [
+            'user_id' => $seller->user_id,
+            'email' => $seller->email,
+            'name' => $name !== '' ? $name : null,
+            'first_name' => $info?->first_name,
+            'last_name' => $info?->last_name,
+            'profile_picture' => $info?->profile_picture,
         ];
     }
 
